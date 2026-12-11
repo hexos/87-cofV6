@@ -1,0 +1,58 @@
+#!/bin/sh
+# 维护 IPv6 邻居代理（NDP proxy）。
+#
+# 背景：上游 QModem 只下发一个 on-link /64，usb0 与 br-lan 共用该段。
+# 客户端地址的回程报文在上游链路上需要路由器代为应答邻居请求，否则
+# 表现为"有 IPv6 地址但网站打不开"。odhcpd 的 ndp=relay 在本固件上
+# 未真正生效（配置在、无日志、删条目不重建），故由本脚本按邻居表维护。
+#
+# 做法：周期性读取 br-lan 上的全局 IPv6 邻居，在 usb0 上补 proxy 条目，
+# 并清掉已经消失的条目。
+
+LAN_DEV=br-lan
+WAN_DEV=usb0
+INTERVAL=20
+STATE=/tmp/ndp-proxy.state
+
+log() { logger -t ndp-proxy "$*"; }
+
+# 上游接口可能因拨号重来而改名，取当前默认路由所在设备
+detect_wan() {
+	ip -6 route show default 2>/dev/null | awk '/dev/ {
+		for (i=1;i<=NF;i++) if ($i=="dev") { print $(i+1); exit }
+	}'
+}
+
+sysctl -w net.ipv6.conf.$WAN_DEV.proxy_ndp=1 >/dev/null 2>&1
+
+: > "$STATE"
+log "started, wan=$WAN_DEV lan=$LAN_DEV"
+
+while :; do
+	NEWWAN=$(detect_wan)
+	[ -n "$NEWWAN" ] && [ "$NEWWAN" != "$WAN_DEV" ] && WAN_DEV=$NEWWAN
+	sysctl -w net.ipv6.conf.$WAN_DEV.proxy_ndp=1 >/dev/null 2>&1
+
+	# 当前应代理的地址：br-lan 上非 fe80 的全局邻居
+	CUR=$(ip -6 neigh show dev "$LAN_DEV" 2>/dev/null | awk '$1 !~ /^fe80/ && $1 ~ /:/ {print $1}' | sort -u)
+	OLD=$(sort -u "$STATE" 2>/dev/null)
+
+	# 新增
+	for a in $CUR; do
+		if ! echo "$OLD" | grep -qx "$a"; then
+			if ip -6 neigh replace proxy "$a" dev "$WAN_DEV" 2>/dev/null; then
+				log "add proxy $a"
+			fi
+		fi
+	done
+
+	# 删除已消失的
+	for a in $OLD; do
+		if ! echo "$CUR" | grep -qx "$a"; then
+			ip -6 neigh del proxy "$a" dev "$WAN_DEV" 2>/dev/null && log "del proxy $a"
+		fi
+	done
+
+	echo "$CUR" > "$STATE"
+	sleep "$INTERVAL"
+done

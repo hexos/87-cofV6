@@ -1,0 +1,38 @@
+
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	list ipaddr '127.0.0.1/8'
+
+config globals 'globals'
+	option dhcp_default_duid '0004fcae66489f3e45f68d1f5b54336b0cc6'
+	option packet_steering '2'
+	option steering_flows '128'
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'eth0'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ip6assign '64'
+	option ipv6 '1'
+	list dns '127.0.0.1'
+	option ipaddr '192.168.1.1/24'
+	option force_link '1'
+	option defaultroute '1'
+	option dns_metric '0'
+
+config device
+	option name 'eth1'
+	option mtu '1492'
+	option mtu6 '1492'
+
+# Modem_v4 / Modem_v6 由 QModem 在拨号时通过 set_if() 动态创建并接管：
+#   - 接口名取自 /etc/config/qmodem 中 modem-device 的 alias / alias6
+#     （需在设备上设置 alias=Modem_v4、alias6=Modem_v6；该文件不入库）
+#   - proto/metric/ifname/device/防火墙 zone 均由 QModem 运行时写入
+# 此处不再静态定义，避免与 QModem 动态配置冲突导致拨号空转。
+
